@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Filmy</title>
+<style>
+  :root{--bg:#0f1115;--card:#181b22;--line:#262a33;--txt:#e8eaf0;--mute:#8a90a0;--acc:#4f8cff}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh}
+  header{padding:28px 24px 8px;max-width:1200px;margin:0 auto}
+  h1{font-size:28px;font-weight:700}
+  header p{color:var(--mute);margin-top:6px;font-size:14px}
+  .search{margin-top:16px;width:100%;max-width:360px;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--txt);font-size:15px;outline:none}
+  .search:focus{border-color:var(--acc)}
+  main{max-width:1200px;margin:0 auto;padding:16px 24px 48px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:18px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;cursor:pointer;transition:transform .15s,border-color .15s}
+  .card:hover{transform:translateY(-3px);border-color:var(--acc)}
+  .thumb{position:relative;aspect-ratio:16/9;background:#000}
+  .thumb video{width:100%;height:100%;object-fit:cover;pointer-events:none}
+  .play{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+  .play span{width:56px;height:56px;border-radius:50%;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center}
+  .play span::after{content:"";border-left:18px solid #fff;border-top:11px solid transparent;border-bottom:11px solid transparent;margin-left:4px}
+  .dur{position:absolute;right:8px;bottom:8px;background:rgba(0,0,0,.75);font-size:12px;padding:2px 6px;border-radius:5px}
+  .name{padding:12px 14px;font-size:15px;font-weight:600;line-height:1.3}
+  .info{color:var(--mute);text-align:center;padding:60px 20px;line-height:1.6}
+  .modal{position:fixed;inset:0;background:rgba(0,0,0,.92);display:none;align-items:center;justify-content:center;flex-direction:column;padding:20px;z-index:10}
+  .modal.open{display:flex}
+  .modal video{max-width:min(1100px,100%);max-height:80vh;width:100%;border-radius:10px;background:#000}
+  .modal h2{margin-top:14px;font-size:18px;font-weight:600;text-align:center}
+  .close{position:absolute;top:14px;right:18px;background:none;border:none;color:#fff;font-size:34px;cursor:pointer;line-height:1}
+</style>
+</head>
+<body oncontextmenu="return false">
+
+<header>
+  <h1 id="tytul">Filmy</h1>
+  <p id="podtytul">Kliknij film, żeby go obejrzeć.</p>
+  <input class="search" id="szukaj" placeholder="Szukaj filmu…" autocomplete="off">
+</header>
+
+<main>
+  <div class="grid" id="lista"></div>
+  <div class="info" id="info">Wczytywanie filmów…</div>
+</main>
+
+<div class="modal" id="modal">
+  <button class="close" id="zamknij" aria-label="Zamknij">×</button>
+  <video id="player" controls playsinline
+         controlsList="nodownload noremoteplayback noplaybackrate"
+         disablePictureInPicture></video>
+  <h2 id="playerTytul"></h2>
+</div>
+
+<script>
+/* ===== USTAWIENIA (możesz zmienić) ===== */
+const TYTUL_STRONY = "Filmy";
+const FOLDER = "filmy";          // folder w repo, do którego wrzucasz filmy
+const OWNER = "";                // zostaw puste – wykryje się samo z adresu strony
+const REPO  = "";                // zostaw puste – wykryje się samo z adresu strony
+/* ====================================== */
+
+const EXT = /\.(mp4|webm|m4v|mov|ogg)$/i;
+document.title = TYTUL_STRONY;
+document.getElementById("tytul").textContent = TYTUL_STRONY;
+
+function wykryjRepo(){
+  if (OWNER && REPO) return {owner: OWNER, repo: REPO};
+  const host = location.hostname;
+  if (!host.endsWith(".github.io")) return null;
+  const owner = host.split(".")[0];
+  const seg = location.pathname.split("/").filter(Boolean)[0];
+  const repo = (seg && !seg.includes(".")) ? seg : `${owner}.github.io`;
+  return {owner, repo};
+}
+
+function ladnaNazwa(plik){
+  return decodeURIComponent(plik).replace(EXT, "").replace(/[_-]+/g, " ").trim();
+}
+
+async function pobierzListe(){
+  // 1) automatycznie z GitHuba – wystarczy wrzucić plik do folderu
+  const r = wykryjRepo();
+  if (r){
+    try{
+      const res = await fetch(`https://api.github.com/repos/${r.owner}/${r.repo}/contents/${FOLDER}`);
+      if (res.ok){
+        const pliki = await res.json();
+        return pliki.filter(p => p.type === "file" && EXT.test(p.name))
+                    .map(p => ({plik: p.name, nazwa: ladnaNazwa(p.name)}));
+      }
+    }catch(e){}
+  }
+  // 2) zapas: ręczna lista w filmy/lista.json
+  try{
+    const res = await fetch(`${FOLDER}/lista.json`, {cache: "no-store"});
+    if (res.ok){
+      const dane = await res.json();
+      return dane.map(d => typeof d === "string"
+        ? {plik: d, nazwa: ladnaNazwa(d)}
+        : {plik: d.plik, nazwa: d.nazwa || ladnaNazwa(d.plik)});
+    }
+  }catch(e){}
+  return null;
+}
+
+function czas(s){
+  if (!isFinite(s)) return "";
+  s = Math.round(s);
+  const h = Math.floor(s/3600), m = Math.floor(s%3600/60), sek = String(s%60).padStart(2,"0");
+  return h ? `${h}:${String(m).padStart(2,"0")}:${sek}` : `${m}:${sek}`;
+}
+
+const lista = document.getElementById("lista");
+const info = document.getElementById("info");
+let filmy = [];
+
+function pokaz(filtr = ""){
+  lista.innerHTML = "";
+  const f = filtr.toLowerCase();
+  const widoczne = filmy.filter(x => x.nazwa.toLowerCase().includes(f));
+  info.style.display = widoczne.length ? "none" : "block";
+  if (!widoczne.length && filmy.length) info.textContent = "Brak filmów pasujących do wyszukiwania.";
+  for (const film of widoczne){
+    const src = `${FOLDER}/${encodeURIComponent(film.plik)}`;
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML = `
+      <div class="thumb">
+        <video preload="metadata" muted src="${src}#t=1"></video>
+        <div class="play"><span></span></div>
+        <div class="dur"></div>
+      </div>
+      <div class="name"></div>`;
+    card.querySelector(".name").textContent = film.nazwa;
+    const v = card.querySelector("video");
+    v.addEventListener("loadedmetadata", () => card.querySelector(".dur").textContent = czas(v.duration));
+    card.onclick = () => otworz(src, film.nazwa);
+    lista.appendChild(card);
+  }
+}
+
+const modal = document.getElementById("modal");
+const player = document.getElementById("player");
+function otworz(src, nazwa){
+  player.src = src;
+  document.getElementById("playerTytul").textContent = nazwa;
+  modal.classList.add("open");
+  player.play().catch(()=>{});
+}
+function zamknij(){
+  player.pause();
+  player.removeAttribute("src");
+  player.load();
+  modal.classList.remove("open");
+}
+document.getElementById("zamknij").onclick = zamknij;
+modal.onclick = e => { if (e.target === modal) zamknij(); };
+document.addEventListener("keydown", e => { if (e.key === "Escape") zamknij(); });
+document.getElementById("szukaj").oninput = e => pokaz(e.target.value);
+
+(async () => {
+  const wynik = await pobierzListe();
+  if (wynik === null){
+    info.innerHTML = `Nie udało się wczytać filmów.<br>Sprawdź, czy w repozytorium jest folder <b>${FOLDER}</b> z filmami.`;
+    return;
+  }
+  filmy = wynik.sort((a,b) => a.nazwa.localeCompare(b.nazwa, "pl"));
+  if (!filmy.length){
+    info.innerHTML = `Nie ma jeszcze żadnych filmów.<br>Wrzuć pliki .mp4 do folderu <b>${FOLDER}</b> w repozytorium.`;
+    return;
+  }
+  pokaz();
+})();
+</script>
+</body>
+</html>
