@@ -78,7 +78,9 @@ const OWNER = "bh7hbartosz-lang";
 const REPO = "filmy";
 const BRANCH = "main";
 const FOLDER = "filmy";
-const MAX_MB = 95;               // limit GitHuba to 100 MB na plik
+const MAX_MB = 95;               // limit GitHuba to 100 MB na plik (po zmniejszeniu)
+const ZMNIEJSZ_OD_MB = 20;       // większe filmy są zmniejszane do 1080p przed wysłaniem
+const VIDEO_BITRATE = 5000000;   // jakość po zmniejszeniu (5 Mb/s ≈ 37 MB na minutę)
 /* ====================== */
 
 const EXT = /\.(mp4|webm|m4v|mov|ogg)$/i;
@@ -165,9 +167,10 @@ function ekranUstawien(reset){
   </div>`;
   if (reset) $("#wstecz").onclick = e => { e.preventDefault(); ekranLogowania(); };
   $("#ok").onclick = async () => {
-    const t = $("#tok").value.trim(), p1 = $("#h1").value, p2 = $("#h2").value, err = $("#err"), ok = $("#ok");
+    const t = $("#tok").value.replace(/[^A-Za-z0-9_]/g, ""), p1 = $("#h1").value, p2 = $("#h2").value, err = $("#err"), ok = $("#ok");
     err.textContent = "";
     if (!t) return err.textContent = "Wklej token z GitHuba.";
+    if (!/^(github_pat_|ghp_)/.test(t)) return err.textContent = "To nie wygląda na token – powinien zaczynać się od „github_pat_”. Skopiuj go jeszcze raz z GitHuba.";
     if (p1.length < 8) return err.textContent = "Hasło musi mieć co najmniej 8 znaków.";
     if (p1 !== p2) return err.textContent = "Hasła się różnią.";
     ok.disabled = true; ok.textContent = "Sprawdzam token…";
@@ -260,10 +263,13 @@ async function panel(){
 }
 
 function stan(f){
+  const pasek = p => `<div class="bar"><i style="width:${p || 0}%"></i></div>`;
   if (f.blad) return `<span class="tag e">${esc(f.blad)}</span>`;
   if (f.zapisany) return "";
-  if (!f.sha) return `<span class="tag">wysyłanie ${f.postep || 0}%</span><div class="bar"><i style="width:${f.postep || 0}%"></i></div>`;
-  return `<span class="tag g">wysłany – kliknij „Zapisz zmiany”</span>`;
+  if (f.sha) return `<span class="tag g">gotowy – kliknij „Zapisz zmiany”</span>`;
+  if (f.etap === "czeka") return `<span class="tag">czeka w kolejce…</span>`;
+  if (f.etap === "zmniejszanie") return `<span class="tag">zmniejszanie do 1080p ${f.postep || 0}%</span>${pasek(f.postep)}`;
+  return `<span class="tag">wysyłanie ${f.postep || 0}%</span>${pasek(f.postep)}`;
 }
 
 function wiersz(f, i){
@@ -303,7 +309,7 @@ function rysuj(){
 
   <div class="box">
     <div class="drop" id="drop"><b>Kliknij albo przeciągnij tu filmy</b><br>
-      <span style="font-size:13px">MP4, MOV, WEBM · do ${MAX_MB} MB na plik · możesz wybrać kilka naraz</span></div>
+      <span style="font-size:13px">Możesz wybrać kilka naraz · filmy 4K same zmniejszą się do 1080p</span></div>
     <input type="file" id="pliki" accept="video/*,.mov,.mp4,.webm,.m4v" multiple hidden>
   </div>
 
@@ -340,33 +346,50 @@ function bezpiecznaNazwa(nazwa){
 
 let kolejka = Promise.resolve();
 function dodajPliki(files){
-  const zaDuze = [];
   let dodane = 0;
   for (const file of files){
     if (!EXT.test(file.name) && !(file.type || "").startsWith("video/")) continue;
-    if (file.size > MAX_MB * 1048576){ zaDuze.push(`${file.name} (${Math.round(file.size / 1048576)} MB)`); continue; }
-    const f = {id:++licznik, plik:bezpiecznaNazwa(file.name), nazwa:ladna(file.name.replace(/\.[^.]+$/, "")), opis:"", zapisany:false, sha:null, postep:0};
+    // duże albo nie-MP4 (np. MOV z iPhone'a) zmniejszamy do 1080p MP4 w przeglądarce
+    const zmniejsz = file.size > ZMNIEJSZ_OD_MB * 1048576 || !/\.mp4$/i.test(file.name);
+    const docelowa = zmniejsz ? file.name.replace(/\.[^.]+$/, "") + ".mp4" : file.name;
+    const f = {id:++licznik, plik:bezpiecznaNazwa(docelowa), nazwa:ladna(file.name.replace(/\.[^.]+$/, "")), opis:"",
+               zapisany:false, sha:null, postep:0, etap:"czeka"};
     S.filmy.push(f); dodane++;
-    kolejka = kolejka.then(() => wyslij(f, file));
+    kolejka = kolejka.then(() => przetworz(f, file, zmniejsz));
   }
-  if (dodane){ S.zmiany = true; rysuj(); }
-  if (zaDuze.length) status(`Za duże (max ${MAX_MB} MB): ${zaDuze.join(", ")}. Nagraj w 1080p albo zmniejsz film.`, "e");
-  else if (dodane) status("Wysyłam filmy… Możesz w tym czasie wpisać tytuły.");
+  if (dodane){
+    S.zmiany = true; rysuj();
+    status("Przygotowuję i wysyłam filmy… Nie zamykaj strony i nie blokuj ekranu. Możesz w tym czasie wpisać tytuły.");
+  }
 }
 
-function wyslij(f, file){
-  return new Promise(resolve => {
-    if (!S || !S.filmy.includes(f)) return resolve();
-    S.wysylane++;
-    const koniec = blad => {
-      S.wysylane--;
-      if (blad) f.blad = blad;
-      stanWiersza(f);
-      if (!S.wysylane && S.filmy.includes(f)) status(S.filmy.some(x => x.blad) ? "Część filmów się nie wysłała – usuń je i dodaj jeszcze raz." : "Filmy wysłane. Kliknij „Zapisz zmiany”, żeby pokazały się na stronie.", S.filmy.some(x => x.blad) ? "e" : "");
-      resolve();
-    };
+let MB = null;
+async function zmniejszFilm(file, onP){
+  if (!("VideoEncoder" in window)) throw new Error("brak WebCodecs");
+  MB = MB || await import("https://cdn.jsdelivr.net/npm/mediabunny@1/+esm");
+  const {Input, Output, Mp4OutputFormat, BufferTarget, Conversion, BlobSource, ALL_FORMATS} = MB;
+  const input = new Input({formats:ALL_FORMATS, source:new BlobSource(file)});
+  const output = new Output({format:new Mp4OutputFormat({fastStart:"in-memory"}), target:new BufferTarget()});
+  const conv = await Conversion.init({
+    input, output,
+    video: async t => {
+      const w = await t.getDisplayWidth(), h = await t.getDisplayHeight();
+      const o = {codec:"avc", bitrate:VIDEO_BITRATE, forceTranscode:true};
+      if (w >= h){ if (h > 1080) o.height = 1080; } else { if (w > 1080) o.width = 1080; }
+      return o;
+    },
+    audio: {codec:"aac", bitrate:128000}
+  });
+  if (!conv.isValid || !conv.utilizedTracks.some(t => t.isVideoTrack())) throw new Error("nieobsługiwany format filmu");
+  conv.onProgress = p => onP(p);
+  await conv.execute();
+  return new Blob([output.target.buffer], {type:"video/mp4"});
+}
+
+function wyslijBlob(blob, onP){
+  return new Promise((resolve, reject) => {
     const r = new FileReader();
-    r.onerror = () => koniec("nie da się odczytać pliku");
+    r.onerror = () => reject(new Error("nie da się odczytać pliku"));
     r.onload = () => {
       const base = r.result.slice(r.result.indexOf(",") + 1);
       const x = new XMLHttpRequest();
@@ -374,16 +397,50 @@ function wyslij(f, file){
       x.setRequestHeader("Authorization", `Bearer ${TOKEN}`);
       x.setRequestHeader("Accept", "application/vnd.github+json");
       x.setRequestHeader("Content-Type", "application/json");
-      x.upload.onprogress = e => { if (e.lengthComputable){ f.postep = Math.round(e.loaded / e.total * 100); stanWiersza(f); } };
-      x.onload = () => {
-        if (x.status === 201){ f.sha = JSON.parse(x.responseText).sha; f.postep = 100; koniec(); }
-        else koniec(`błąd wysyłania (${x.status})`);
-      };
-      x.onerror = () => koniec("błąd sieci");
+      x.upload.onprogress = e => { if (e.lengthComputable) onP(e.loaded / e.total); };
+      x.onload = () => x.status === 201 ? resolve(JSON.parse(x.responseText).sha) : reject(new Error(`błąd wysyłania (${x.status})`));
+      x.onerror = () => reject(new Error("błąd sieci"));
       x.send(JSON.stringify({content:base, encoding:"base64"}));
     };
-    r.readAsDataURL(file);
+    r.readAsDataURL(blob);
   });
+}
+
+async function przetworz(f, file, zmniejsz){
+  if (!S || !S.filmy.includes(f)) return;
+  S.wysylane++;
+  let blokada = null;
+  try{ if (navigator.wakeLock) blokada = await navigator.wakeLock.request("screen"); }catch(e){}
+  try{
+    let dane = file;
+    if (zmniejsz){
+      f.etap = "zmniejszanie"; f.postep = 0; stanWiersza(f);
+      try{
+        dane = await zmniejszFilm(file, p => { f.postep = Math.min(99, Math.round(p * 100)); stanWiersza(f); });
+      }catch(e){
+        console.warn("Zmniejszanie nie wyszło:", e);
+        if (file.size > MAX_MB * 1048576) throw new Error("ta przeglądarka nie umie zmniejszyć tego filmu – spróbuj w Chrome lub Safari");
+        dane = file;
+        f.plik = bezpiecznaNazwa(file.name);           // wysyłamy oryginał z jego rozszerzeniem
+        const el = document.querySelector(`#w${f.id} .plik`); if (el) el.textContent = f.plik;
+      }
+      if (dane.size > MAX_MB * 1048576) throw new Error(`nawet po zmniejszeniu za duży (${Math.round(dane.size / 1048576)} MB) – max ${MAX_MB} MB`);
+    }
+    if (!S.filmy.includes(f)) return;
+    f.etap = "wysylanie"; f.postep = 0; stanWiersza(f);
+    f.sha = await wyslijBlob(dane, p => { f.postep = Math.round(p * 100); stanWiersza(f); });
+    f.etap = "gotowe";
+  }catch(e){
+    f.blad = e.message || String(e);
+  }finally{
+    S.wysylane--;
+    try{ if (blokada) blokada.release(); }catch(e){}
+    stanWiersza(f);
+    if (!S.wysylane){
+      const bledy = S.filmy.some(x => x.blad);
+      status(bledy ? "Część filmów się nie wysłała – usuń je i dodaj jeszcze raz." : "Filmy gotowe. Kliknij „Zapisz zmiany”, żeby pokazały się na stronie.", bledy ? "e" : "");
+    }
+  }
 }
 
 /* ---------- zapis (jeden commit) ---------- */
