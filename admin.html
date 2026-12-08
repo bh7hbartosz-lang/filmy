@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Panel – Filmy</title>
+<style>
+  :root{--bg:#0f1115;--card:#181b22;--line:#262a33;--txt:#e8eaf0;--mute:#8a90a0;--acc:#4f8cff;--red:#ff5c5c;--ok:#3ecf8e}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh;padding-bottom:100px}
+  .wrap{max-width:860px;margin:0 auto;padding:28px 20px}
+  h1{font-size:24px;margin-bottom:6px}
+  h2{font-size:17px;margin-bottom:8px}
+  .mute{color:var(--mute);font-size:14px;line-height:1.5}
+  .box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;margin-top:18px}
+  .box.narrow{max-width:440px;margin:50px auto 0}
+  label{display:block;font-size:13px;color:var(--mute);margin:14px 0 6px}
+  input,textarea{width:100%;padding:10px 12px;border-radius:9px;border:1px solid var(--line);background:#0f1115;color:var(--txt);font:inherit;font-size:15px;outline:none}
+  input:focus,textarea:focus{border-color:var(--acc)}
+  textarea{resize:vertical;min-height:42px}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:10px 16px;border-radius:9px;border:1px solid var(--line);background:#222632;color:var(--txt);font:inherit;font-size:14px;font-weight:600;cursor:pointer;text-decoration:none}
+  .btn:hover{border-color:var(--acc)}
+  .btn.main{background:var(--acc);border-color:var(--acc);color:#fff}
+  .btn.red{color:var(--red)}
+  .btn:disabled{opacity:.45;cursor:default}
+  .btn.sm{padding:6px 10px;font-size:13px}
+  .err{color:var(--red);font-size:14px;margin-top:12px;min-height:1em}
+  .drop{border:2px dashed var(--line);border-radius:14px;padding:30px;text-align:center;cursor:pointer;color:var(--mute);transition:border-color .15s,background .15s}
+  .drop.on,.drop:hover{border-color:var(--acc);background:rgba(79,140,255,.06)}
+  .drop b{color:var(--txt);font-size:16px}
+  .row{display:flex;gap:14px;padding:14px 0;border-top:1px solid var(--line);align-items:flex-start}
+  .row:first-child{border-top:none}
+  .nr{width:24px;color:var(--mute);font-weight:700;padding-top:10px;text-align:right;flex:none}
+  .pola{flex:1;display:flex;flex-direction:column;gap:8px;min-width:0}
+  .plik{font-size:12px;color:var(--mute);word-break:break-all}
+  .akcje{display:flex;flex-direction:column;gap:6px;flex:none}
+  .bar{height:6px;background:#0f1115;border-radius:4px;overflow:hidden;margin-top:6px}
+  .bar i{display:block;height:100%;background:var(--acc)}
+  .tag{display:inline-block;font-size:12px;padding:2px 7px;border-radius:5px;background:rgba(79,140,255,.15);color:var(--acc)}
+  .tag.e{background:rgba(255,92,92,.15);color:var(--red)}
+  .tag.g{background:rgba(62,207,142,.15);color:var(--ok)}
+  .dol{position:fixed;left:0;right:0;bottom:0;background:rgba(15,17,21,.96);border-top:1px solid var(--line);padding:14px 20px}
+  .dol .in{max-width:860px;margin:0 auto;display:flex;align-items:center;gap:14px}
+  .status{flex:1;font-size:14px;color:var(--mute)}
+  .status.ok{color:var(--ok)} .status.e{color:var(--red)}
+  .top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+  ol.kroki{margin:12px 0 0 18px;color:var(--mute);font-size:14px;line-height:1.75}
+  ol.kroki b{color:var(--txt)}
+  a{color:var(--acc)}
+  html{-webkit-text-size-adjust:100%}
+  /* telefon */
+  @media (max-width:640px){
+    .wrap{padding:18px 12px}
+    .box{padding:16px;margin-top:14px}
+    .box.narrow{margin-top:20px}
+    input,textarea{font-size:16px}
+    .row{flex-wrap:wrap;gap:10px}
+    .nr{display:none}
+    .pola{flex-basis:100%}
+    .akcje{flex-direction:row;width:100%}
+    .akcje .btn{flex:1;padding:10px}
+    .top .btn{padding:9px 12px}
+    .dol{padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
+    .dol .in{flex-direction:column;align-items:stretch;gap:8px}
+    .status{font-size:13px;text-align:center}
+    .dol .btn{width:100%;padding:13px}
+    body{padding-bottom:130px}
+  }
+</style>
+</head>
+<body>
+<div id="app" class="wrap"><p class="mute">Wczytywanie…</p></div>
+
+<script>
+/* ===== USTAWIENIA ===== */
+const OWNER = "bh7hbartosz-lang";
+const REPO = "filmy";
+const BRANCH = "main";
+const FOLDER = "filmy";
+const MAX_MB = 35;               // bezpieczny limit wysyłki przez API GitHuba
+const CEL_MB = 30;               // do takiego rozmiaru panel dopasowuje jakość filmu
+const ZMNIEJSZ_OD_MB = 20;       // większe filmy są zmniejszane przed wysłaniem
+const VIDEO_BITRATE = 5000000;   // najwyższa jakość po zmniejszeniu (5 Mb/s)
+/* ====================== */
+
+const EXT = /\.(mp4|webm|m4v|mov|ogg)$/i;
+const API = `https://api.github.com/repos/${OWNER}/${REPO}`;
+const STRONA = `https://${OWNER.toLowerCase()}.github.io/${REPO}/`;
+const app = document.getElementById("app");
+let TOKEN = sessionStorage.getItem("filmy_token");
+let CONFIG = null;
+let S = null;
+let licznik = 0;
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const enc = new TextEncoder(), dec = new TextDecoder();
+const b64 = buf => { const a = new Uint8Array(buf); let s = ""; for (let i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); };
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const tekstNaB64 = t => b64(enc.encode(t));
+const b64NaTekst = s => dec.decode(unb64(s.replace(/\s/g, "")));
+const ladna = plik => plik.replace(EXT, "").replace(/[_-]+/g, " ").trim();
+
+/* ---------- szyfrowanie tokenu hasłem ---------- */
+async function klucz(haslo, salt){
+  const baza = await crypto.subtle.importKey("raw", enc.encode(haslo), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({name:"PBKDF2", salt, iterations:310000, hash:"SHA-256"}, baza, {name:"AES-GCM", length:256}, false, ["encrypt","decrypt"]);
+}
+async function szyfruj(tekst, haslo){
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const dane = await crypto.subtle.encrypt({name:"AES-GCM", iv}, await klucz(haslo, salt), enc.encode(tekst));
+  return {v:1, salt:b64(salt), iv:b64(iv), data:b64(dane)};
+}
+async function odszyfruj(c, haslo){
+  const d = await crypto.subtle.decrypt({name:"AES-GCM", iv:unb64(c.iv)}, await klucz(haslo, unb64(c.salt)), unb64(c.data));
+  return dec.decode(d);
+}
+
+/* ---------- GitHub API ---------- */
+async function gh(sciezka, opcje = {}){
+  const h = {Accept:"application/vnd.github+json"};
+  if (TOKEN) h.Authorization = `Bearer ${TOKEN}`;
+  if (opcje.body) h["Content-Type"] = "application/json";
+  const res = await fetch(API + sciezka, {...opcje, headers:h, cache:"no-store"});
+  if (!res.ok){
+    const e = new Error(`GitHub ${res.status}: ${(await res.text()).slice(0, 160)}`);
+    e.status = res.status; throw e;
+  }
+  return res.status === 204 ? null : res.json();
+}
+
+async function wczytajConfig(){
+  try{
+    const r = await fetch(`${API}/contents/admin-config.json?ref=${BRANCH}`, {cache:"no-store", headers:{Accept:"application/vnd.github+json"}});
+    if (r.status === 404) return null;
+    if (r.ok){ const f = await r.json(); return JSON.parse(b64NaTekst(f.content)); }
+  }catch(e){}
+  try{
+    const r = await fetch(`admin-config.json?t=${Date.now()}`, {cache:"no-store"});
+    if (r.ok) return await r.json();
+  }catch(e){}
+  return null;
+}
+
+/* ---------- ekran: pierwsze ustawienie / nowe hasło ---------- */
+function ekranUstawien(reset){
+  app.innerHTML = `
+  <div class="box narrow">
+    <h1>${reset ? "Nowe hasło" : "Pierwsze ustawienie panelu"}</h1>
+    <p class="mute">Panel potrzebuje klucza (tokenu) z GitHuba, żeby mógł wrzucać filmy. Robisz to tylko raz.</p>
+    <ol class="kroki">
+      <li>Otwórz <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">tę stronę GitHuba</a>.</li>
+      <li>Token name: <b>Panel filmy</b>, Expiration: <b>najdłużej jak się da</b>.</li>
+      <li>Repository access: <b>Only select repositories</b> → <b>${REPO}</b>.</li>
+      <li>Permissions → <b>Contents</b> → <b>Read and write</b>.</li>
+      <li>Kliknij <b>Generate token</b>, skopiuj go i wklej niżej.</li>
+    </ol>
+    <label>Token z GitHuba</label>
+    <input id="tok" type="password" placeholder="github_pat_…" autocomplete="off">
+    <label>Wymyśl hasło do panelu (min. 8 znaków)</label>
+    <input id="h1" type="password" autocomplete="new-password">
+    <label>Powtórz hasło</label>
+    <input id="h2" type="password" autocomplete="new-password">
+    <div class="err" id="err"></div>
+    <button class="btn main" id="ok" style="width:100%;margin-top:6px">Zapisz i wejdź</button>
+    ${reset ? '<p class="mute" style="margin-top:14px;font-size:13px"><a href="#" id="wstecz">← wróć do logowania</a></p>' : ""}
+  </div>`;
+  if (reset) $("#wstecz").onclick = e => { e.preventDefault(); ekranLogowania(); };
+  $("#ok").onclick = async () => {
+    const t = $("#tok").value.replace(/[^A-Za-z0-9_]/g, ""), p1 = $("#h1").value, p2 = $("#h2").value, err = $("#err"), ok = $("#ok");
+    err.textContent = "";
+    if (!t) return err.textContent = "Wklej token z GitHuba.";
+    if (!/^(github_pat_|ghp_)/.test(t)) return err.textContent = "To nie wygląda na token – powinien zaczynać się od „github_pat_”. Skopiuj go jeszcze raz z GitHuba.";
+    if (p1.length < 8) return err.textContent = "Hasło musi mieć co najmniej 8 znaków.";
+    if (p1 !== p2) return err.textContent = "Hasła się różnią.";
+    ok.disabled = true; ok.textContent = "Sprawdzam token…";
+    try{
+      TOKEN = t;
+      await gh("");
+      const cfg = await szyfruj(t, p1);
+      let sha;
+      try{ sha = (await gh(`/contents/admin-config.json?ref=${BRANCH}`)).sha; }catch(e){ if (e.status !== 404) throw e; }
+      await gh("/contents/admin-config.json", {method:"PUT", body:JSON.stringify({
+        message:"Ustawienia panelu", content:tekstNaB64(JSON.stringify(cfg)), branch:BRANCH, ...(sha ? {sha} : {})
+      })});
+      CONFIG = cfg;
+      sessionStorage.setItem("filmy_token", t);
+      panel();
+    }catch(e){
+      TOKEN = null;
+      err.textContent = e.status === 401 ? "Nieprawidłowy token." :
+                        (e.status === 403 || e.status === 404) ? "Token nie ma dostępu do zapisu. Sprawdź: repozytorium „" + REPO + "” i Contents: Read and write." :
+                        e.message;
+      ok.disabled = false; ok.textContent = "Zapisz i wejdź";
+    }
+  };
+}
+
+/* ---------- ekran: logowanie ---------- */
+function ekranLogowania(){
+  app.innerHTML = `
+  <div class="box narrow">
+    <h1>Panel filmów</h1>
+    <p class="mute">Wpisz hasło, żeby dodawać i edytować filmy.</p>
+    <label>Hasło</label>
+    <input id="h" type="password" autocomplete="current-password">
+    <div class="err" id="err"></div>
+    <button class="btn main" id="ok" style="width:100%;margin-top:6px">Zaloguj</button>
+    <p class="mute" style="margin-top:16px;font-size:13px">Nie pamiętasz hasła albo token wygasł? <a href="#" id="reset">Ustaw od nowa</a></p>
+    <p class="mute" style="margin-top:6px;font-size:13px"><a href="./">← wróć na stronę z filmami</a></p>
+  </div>`;
+  const h = $("#h"); h.focus();
+  $("#reset").onclick = e => { e.preventDefault(); ekranUstawien(true); };
+  const zaloguj = async () => {
+    const err = $("#err"), ok = $("#ok");
+    err.textContent = ""; ok.disabled = true; ok.textContent = "Sprawdzam…";
+    try{ TOKEN = await odszyfruj(CONFIG, h.value); }
+    catch(e){ err.textContent = "Złe hasło."; ok.disabled = false; ok.textContent = "Zaloguj"; return; }
+    try{ await gh(""); }
+    catch(e){
+      TOKEN = null;
+      err.textContent = e.status === 401 ? "Token z GitHuba wygasł – kliknij „Ustaw od nowa”." : e.message;
+      ok.disabled = false; ok.textContent = "Zaloguj"; return;
+    }
+    sessionStorage.setItem("filmy_token", TOKEN);
+    panel();
+  };
+  $("#ok").onclick = zaloguj;
+  h.onkeydown = e => { if (e.key === "Enter") zaloguj(); };
+}
+
+function wyloguj(){
+  sessionStorage.removeItem("filmy_token");
+  TOKEN = null; S = null;
+  CONFIG ? ekranLogowania() : ekranUstawien(false);
+}
+
+/* ---------- panel ---------- */
+async function panel(){
+  app.innerHTML = '<p class="mute">Wczytywanie filmów…</p>';
+  try{
+    let dane = null, pliki = [];
+    try{ dane = JSON.parse(b64NaTekst((await gh(`/contents/dane.json?ref=${BRANCH}`)).content)); }
+    catch(e){ if (e.status === 401) return wyloguj(); if (e.status !== 404) throw e; }
+    try{ pliki = (await gh(`/contents/${FOLDER}?ref=${BRANCH}`)).filter(p => p.type === "file" && EXT.test(p.name)).map(p => p.name); }
+    catch(e){ if (e.status !== 404) throw e; }
+    const lista = [];
+    for (const f of (dane && dane.filmy) || [])
+      if (pliki.includes(f.plik) && !lista.some(x => x.plik === f.plik))
+        lista.push({id:++licznik, plik:f.plik, nazwa:f.nazwa || ladna(f.plik), opis:f.opis || "", zapisany:true});
+    for (const p of pliki.sort((a, b) => a.localeCompare(b, "pl")))
+      if (!lista.some(x => x.plik === p)) lista.push({id:++licznik, plik:p, nazwa:ladna(p), opis:"", zapisany:true});
+    S = {
+      tytul: (dane && dane.tytul) || "Filmy",
+      podtytul: (dane && typeof dane.podtytul === "string") ? dane.podtytul : "Kliknij film, żeby go obejrzeć.",
+      filmy: lista, usun: [], zmiany: !dane && lista.length > 0, wysylane: 0,
+      status: "", statusKlasa: ""
+    };
+    rysuj();
+  }catch(e){
+    app.innerHTML = `<div class="box narrow"><p class="err">Błąd: ${esc(e.message)}</p><button class="btn" onclick="panel()" style="margin-top:12px">Spróbuj ponownie</button></div>`;
+  }
+}
+
+function stan(f){
+  const pasek = p => `<div class="bar"><i style="width:${p || 0}%"></i></div>`;
+  if (f.blad) return `<span class="tag e">${esc(f.blad)}</span>`;
+  if (f.zapisany) return "";
+  if (f.sha) return `<span class="tag g">gotowy – kliknij „Zapisz zmiany”</span>`;
+  if (f.etap === "czeka") return `<span class="tag">czeka w kolejce…</span>`;
+  if (f.etap === "zmniejszanie") return `<span class="tag">zmniejszanie ${f.postep || 0}%</span>${pasek(f.postep)}`;
+  return `<span class="tag">wysyłanie ${f.postep || 0}%</span>${pasek(f.postep)}`;
+}
+
+function wiersz(f, i){
+  return `
+  <div class="row" id="w${f.id}" data-id="${f.id}">
+    <div class="nr">${i + 1}</div>
+    <div class="pola">
+      <input data-k="nazwa" value="${esc(f.nazwa)}" placeholder="Tytuł filmu">
+      <textarea data-k="opis" rows="1" placeholder="Opis (nie musisz wpisywać)">${esc(f.opis)}</textarea>
+      <div class="plik">${esc(f.plik)}</div>
+      <div class="stan">${stan(f)}</div>
+    </div>
+    <div class="akcje">
+      <button class="btn sm" data-a="gora" title="Wyżej" ${i === 0 ? "disabled" : ""}>↑</button>
+      <button class="btn sm" data-a="dol" title="Niżej" ${i === S.filmy.length - 1 ? "disabled" : ""}>↓</button>
+      <button class="btn sm red" data-a="usun">Usuń</button>
+    </div>
+  </div>`;
+}
+
+function rysuj(){
+  app.innerHTML = `
+  <div class="top">
+    <div><h1>Panel filmów</h1><p class="mute">Dodawaj, opisuj, układaj i usuwaj filmy.</p></div>
+    <div style="display:flex;gap:8px">
+      <a class="btn" href="${STRONA}" target="_blank" rel="noopener">Zobacz stronę ↗</a>
+      <button class="btn" data-a="wyloguj">Wyloguj</button>
+    </div>
+  </div>
+
+  <div class="box">
+    <label style="margin-top:0">Tytuł strony</label>
+    <input id="tytul" value="${esc(S.tytul)}">
+    <label>Podpis pod tytułem</label>
+    <input id="podtytul" value="${esc(S.podtytul)}">
+  </div>
+
+  <div class="box">
+    <div class="drop" id="drop"><b>Kliknij albo przeciągnij tu filmy</b><br>
+      <span style="font-size:13px">Możesz wybrać kilka naraz · filmy 4K i długie same się zmniejszą</span></div>
+    <input type="file" id="pliki" accept="video/*,.mov,.mp4,.webm,.m4v" multiple hidden>
+  </div>
+
+  <div class="box">
+    <h2>Filmy (${S.filmy.length})</h2>
+    ${S.filmy.length ? "" : '<p class="mute">Nie ma jeszcze filmów. Dodaj pierwszy powyżej.</p>'}
+    <div id="lista">${S.filmy.map(wiersz).join("")}</div>
+  </div>
+
+  <div class="dol"><div class="in">
+    <div class="status ${S.statusKlasa}" id="status">${esc(S.status)}</div>
+    <button class="btn main" id="zapisz">Zapisz zmiany</button>
+  </div></div>`;
+}
+
+function status(tekst, klasa = ""){
+  S.status = tekst; S.statusKlasa = klasa;
+  const el = $("#status"); if (el){ el.textContent = tekst; el.className = "status " + klasa; }
+}
+function zmiana(){ S.zmiany = true; status("Masz niezapisane zmiany – kliknij „Zapisz zmiany”."); }
+function stanWiersza(f){ const el = document.querySelector(`#w${f.id} .stan`); if (el) el.innerHTML = stan(f); }
+
+/* ---------- dodawanie plików ---------- */
+function bezpiecznaNazwa(nazwa){
+  const m = nazwa.match(/\.([A-Za-z0-9]+)$/);
+  const ext = m ? m[1].toLowerCase() : "mp4";
+  const baza = nazwa.replace(/\.[^.]+$/, "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/ł/g, "l").replace(/Ł/g, "L").replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "film";
+  const zajete = new Set([...S.filmy.map(f => f.plik), ...S.usun]);
+  let n = `${baza}.${ext}`, i = 2;
+  while (zajete.has(n)) n = `${baza}_${i++}.${ext}`;
+  return n;
+}
+
+let kolejka = Promise.resolve();
+function dodajPliki(files){
+  let dodane = 0;
+  for (const file of files){
+    if (!EXT.test(file.name) && !(file.type || "").startsWith("video/")) continue;
+    // duże albo nie-MP4 (np. MOV z iPhone'a) zmniejszamy do 1080p MP4 w przeglądarce
+    const zmniejsz = file.size > ZMNIEJSZ_OD_MB * 1048576 || !/\.mp4$/i.test(file.name);
+    const docelowa = zmniejsz ? file.name.replace(/\.[^.]+$/, "") + ".mp4" : file.name;
+    const f = {id:++licznik, plik:bezpiecznaNazwa(docelowa), nazwa:ladna(file.name.replace(/\.[^.]+$/, "")), opis:"",
+               zapisany:false, sha:null, postep:0, etap:"czeka"};
+    S.filmy.push(f); dodane++;
+    kolejka = kolejka.then(() => przetworz(f, file, zmniejsz));
+  }
+  if (dodane){
+    S.zmiany = true; rysuj();
+    status("Przygotowuję i wysyłam filmy… Nie zamykaj strony i nie blokuj ekranu. Możesz w tym czasie wpisać tytuły.");
+  }
+}
+
+let MB = null;
+async function zmniejszFilm(file, onP){
+  if (!("VideoEncoder" in window)) throw new Error("brak WebCodecs");
+  MB = MB || await import("https://cdn.jsdelivr.net/npm/mediabunny@1/+esm");
+  const {Input, Output, Mp4OutputFormat, BufferTarget, Conversion, BlobSource, ALL_FORMATS} = MB;
+  const input = new Input({formats:ALL_FORMATS, source:new BlobSource(file)});
+  const output = new Output({format:new Mp4OutputFormat({fastStart:"in-memory"}), target:new BufferTarget()});
+  // dopasuj jakość do długości filmu, żeby plik zmieścił się w ~30 MB
+  const dlugosc = Math.max(1, await input.computeDuration());
+  const bitrate = Math.max(600000, Math.min(VIDEO_BITRATE, Math.floor(CEL_MB * 8e6 * 0.9 / dlugosc) - 128000));
+  const maxBok = bitrate >= 2500000 ? 1080 : bitrate >= 1200000 ? 720 : 480;
+  const conv = await Conversion.init({
+    input, output,
+    video: async t => {
+      const w = await t.getDisplayWidth(), h = await t.getDisplayHeight();
+      const o = {codec:"avc", bitrate, forceTranscode:true};
+      if (w >= h){ if (h > maxBok) o.height = maxBok; } else { if (w > maxBok) o.width = maxBok; }
+      return o;
+    },
+    audio: {codec:"aac", bitrate:128000}
+  });
+  if (!conv.isValid || !conv.utilizedTracks.some(t => t.isVideoTrack())) throw new Error("nieobsługiwany format filmu");
+  conv.onProgress = p => onP(p);
+  await conv.execute();
+  return new Blob([output.target.buffer], {type:"video/mp4"});
+}
+
+function wyslijBlob(blob, onP){
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onerror = () => reject(new Error("nie da się odczytać pliku"));
+    r.onload = () => {
+      const base = r.result.slice(r.result.indexOf(",") + 1);
+      const x = new XMLHttpRequest();
+      x.open("POST", `${API}/git/blobs`);
+      x.setRequestHeader("Authorization", `Bearer ${TOKEN}`);
+      x.setRequestHeader("Accept", "application/vnd.github+json");
+      x.setRequestHeader("Content-Type", "application/json");
+      x.upload.onprogress = e => { if (e.lengthComputable) onP(e.loaded / e.total); };
+      x.onload = () => {
+        if (x.status === 201) return resolve(JSON.parse(x.responseText).sha);
+        let m = ""; try{ m = JSON.parse(x.responseText).message || ""; }catch(e){}
+        reject(new Error(`błąd wysyłania (${x.status}${m ? ": " + m.slice(0, 80) : ""})`));
+      };
+      x.onerror = () => reject(new Error("błąd sieci"));
+      x.send(JSON.stringify({content:base, encoding:"base64"}));
+    };
+    r.readAsDataURL(blob);
+  });
+}
+
+async function przetworz(f, file, zmniejsz){
+  if (!S || !S.filmy.includes(f)) return;
+  S.wysylane++;
+  let blokada = null;
+  try{ if (navigator.wakeLock) blokada = await navigator.wakeLock.request("screen"); }catch(e){}
+  try{
+    let dane = file;
+    if (zmniejsz){
+      f.etap = "zmniejszanie"; f.postep = 0; stanWiersza(f);
+      try{
+        dane = await zmniejszFilm(file, p => { f.postep = Math.min(99, Math.round(p * 100)); stanWiersza(f); });
+      }catch(e){
+        console.warn("Zmniejszanie nie wyszło:", e);
+        if (file.size > MAX_MB * 1048576) throw new Error("ta przeglądarka nie umie zmniejszyć tego filmu – spróbuj w Chrome lub Safari");
+        dane = file;
+        f.plik = bezpiecznaNazwa(file.name);           // wysyłamy oryginał z jego rozszerzeniem
+        const el = document.querySelector(`#w${f.id} .plik`); if (el) el.textContent = f.plik;
+      }
+      if (dane.size > MAX_MB * 1048576) throw new Error(`nawet po zmniejszeniu za duży (${Math.round(dane.size / 1048576)} MB) – podziel film na krótsze części`);
+    }
+    if (!S.filmy.includes(f)) return;
+    f.etap = "wysylanie"; f.postep = 0; stanWiersza(f);
+    f.sha = await wyslijBlob(dane, p => { f.postep = Math.round(p * 100); stanWiersza(f); });
+    f.etap = "gotowe";
+  }catch(e){
+    f.blad = e.message || String(e);
+  }finally{
+    S.wysylane--;
+    try{ if (blokada) blokada.release(); }catch(e){}
+    stanWiersza(f);
+    if (!S.wysylane){
+      const bledy = S.filmy.some(x => x.blad);
+      status(bledy ? "Część filmów się nie wysłała – usuń je i dodaj jeszcze raz." : "Filmy gotowe. Kliknij „Zapisz zmiany”, żeby pokazały się na stronie.", bledy ? "e" : "");
+    }
+  }
+}
+
+/* ---------- zapis (jeden commit) ---------- */
+async function zapisz(){
+  if (S.wysylane > 0) return status("Poczekaj, aż wszystkie filmy się wyślą.", "e");
+  const btn = $("#zapisz"); btn.disabled = true;
+  status("Zapisywanie…");
+  try{
+    const ok = S.filmy.filter(f => !f.blad && (f.zapisany || f.sha));
+    const ref = await gh(`/git/ref/heads/${BRANCH}`);
+    const commit = await gh(`/git/commits/${ref.object.sha}`);
+    const dane = {
+      tytul: S.tytul.trim() || "Filmy",
+      podtytul: S.podtytul.trim(),
+      filmy: ok.map(f => ({plik:f.plik, nazwa:f.nazwa.trim() || ladna(f.plik), opis:f.opis.trim()}))
+    };
+    const drzewo = [
+      {path:"dane.json", mode:"100644", type:"blob", content:JSON.stringify(dane, null, 2) + "\n"},
+      {path:".nojekyll", mode:"100644", type:"blob", content:""}
+    ];
+    for (const f of ok) if (!f.zapisany) drzewo.push({path:`${FOLDER}/${f.plik}`, mode:"100644", type:"blob", sha:f.sha});
+    for (const p of S.usun) drzewo.push({path:`${FOLDER}/${p}`, mode:"100644", type:"blob", sha:null});
+    const t = await gh("/git/trees", {method:"POST", body:JSON.stringify({base_tree:commit.tree.sha, tree:drzewo})});
+    const c = await gh("/git/commits", {method:"POST", body:JSON.stringify({message:"Aktualizacja filmów (panel)", tree:t.sha, parents:[ref.object.sha]})});
+    await gh(`/git/refs/heads/${BRANCH}`, {method:"PATCH", body:JSON.stringify({sha:c.sha})});
+    ok.forEach(f => f.zapisany = true);
+    S.filmy = ok; S.usun = []; S.zmiany = false;
+    S.status = "Zapisane! Strona odświeży się za ok. 1–2 minuty."; S.statusKlasa = "ok";
+    rysuj();
+  }catch(e){
+    btn.disabled = false;
+    status(e.status === 401 ? "Sesja wygasła – wyloguj się i zaloguj ponownie." : "Nie udało się zapisać: " + e.message, "e");
+  }
+}
+
+/* ---------- obsługa kliknięć i pól ---------- */
+const znajdz = el => { const row = el.closest(".row"); return row ? S.filmy.findIndex(f => f.id === +row.dataset.id) : -1; };
+
+app.addEventListener("input", e => {
+  if (!S) return;
+  const t = e.target;
+  if (t.id === "tytul"){ S.tytul = t.value; zmiana(); return; }
+  if (t.id === "podtytul"){ S.podtytul = t.value; zmiana(); return; }
+  if (t.dataset.k){ const i = znajdz(t); if (i >= 0){ S.filmy[i][t.dataset.k] = t.value; zmiana(); } }
+});
+
+app.addEventListener("click", e => {
+  if (!S) return;
+  const t = e.target.closest("button, #drop");
+  if (!t) return;
+  if (t.id === "drop") return $("#pliki").click();
+  if (t.id === "zapisz") return zapisz();
+  const a = t.dataset.a;
+  if (a === "wyloguj"){
+    if ((S.zmiany || S.wysylane) && !confirm("Masz niezapisane zmiany. Na pewno się wylogować?")) return;
+    return wyloguj();
+  }
+  const i = znajdz(t); if (i < 0) return;
+  if (a === "gora" && i > 0){ [S.filmy[i - 1], S.filmy[i]] = [S.filmy[i], S.filmy[i - 1]]; S.zmiany = true; rysuj(); zmiana(); }
+  if (a === "dol" && i < S.filmy.length - 1){ [S.filmy[i + 1], S.filmy[i]] = [S.filmy[i], S.filmy[i + 1]]; S.zmiany = true; rysuj(); zmiana(); }
+  if (a === "usun"){
+    const f = S.filmy[i];
+    if (f.zapisany && !confirm(`Usunąć film „${f.nazwa}”? Zniknie ze strony po kliknięciu „Zapisz zmiany”.`)) return;
+    if (f.zapisany) S.usun.push(f.plik);
+    S.filmy.splice(i, 1); rysuj(); zmiana();
+  }
+});
+
+app.addEventListener("change", e => {
+  if (e.target.id === "pliki"){ dodajPliki([...e.target.files]); e.target.value = ""; }
+});
+app.addEventListener("dragover", e => { if (!S) return; e.preventDefault(); const d = $("#drop"); if (d) d.classList.add("on"); });
+app.addEventListener("dragleave", e => { const d = $("#drop"); if (d && !d.contains(e.relatedTarget)) d.classList.remove("on"); });
+app.addEventListener("drop", e => {
+  if (!S) return; e.preventDefault();
+  const d = $("#drop"); if (d) d.classList.remove("on");
+  dodajPliki([...e.dataTransfer.files]);
+});
+window.addEventListener("dragover", e => e.preventDefault());
+window.addEventListener("drop", e => e.preventDefault());
+window.addEventListener("beforeunload", e => { if (S && (S.zmiany || S.wysylane)){ e.preventDefault(); e.returnValue = ""; } });
+
+/* ---------- start ---------- */
+(async () => {
+  CONFIG = await wczytajConfig();
+  if (!CONFIG){ TOKEN = null; sessionStorage.removeItem("filmy_token"); return ekranUstawien(false); }
+  if (TOKEN) return panel();
+  ekranLogowania();
+})();
+</script>
+</body>
+</html>
