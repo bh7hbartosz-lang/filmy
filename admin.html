@@ -78,8 +78,8 @@ const OWNER = "bh7hbartosz-lang";
 const REPO = "filmy";
 const BRANCH = "main";
 const FOLDER = "filmy";
-const MAX_MB = 35;               // bezpieczny limit wysyłki przez API GitHuba
-const CEL_MB = 30;               // do takiego rozmiaru panel dopasowuje jakość filmu
+const MAX_MB = 48;               // największy plik, jaki panel próbuje wysłać
+const CELE_MB = [45, 25];        // rozmiary, do których panel dopasowuje jakość (druga próba, gdy GitHub odrzuci)
 const ZMNIEJSZ_OD_MB = 20;       // większe filmy są zmniejszane przed wysłaniem
 const VIDEO_BITRATE = 5000000;   // najwyższa jakość po zmniejszeniu (5 Mb/s)
 /* ====================== */
@@ -365,30 +365,34 @@ function dodajPliki(files){
 }
 
 let MB = null;
-async function zmniejszFilm(file, onP){
+async function zmniejszFilm(file, onP, celMb){
   if (!("VideoEncoder" in window)) throw new Error("brak WebCodecs");
   MB = MB || await import("https://cdn.jsdelivr.net/npm/mediabunny@1/+esm");
   const {Input, Output, Mp4OutputFormat, BufferTarget, Conversion, BlobSource, ALL_FORMATS} = MB;
   const input = new Input({formats:ALL_FORMATS, source:new BlobSource(file)});
-  const output = new Output({format:new Mp4OutputFormat({fastStart:"in-memory"}), target:new BufferTarget()});
-  // dopasuj jakość do długości filmu, żeby plik zmieścił się w ~30 MB
+  const maDzwiek = (await input.getAudioTracks()).length > 0;
+  // dopasuj jakość obrazu do długości filmu, żeby plik zmieścił się w celMb
   const dlugosc = Math.max(1, await input.computeDuration());
-  const bitrate = Math.max(600000, Math.min(VIDEO_BITRATE, Math.floor(CEL_MB * 8e6 * 0.9 / dlugosc) - 128000));
-  const maxBok = bitrate >= 2500000 ? 1080 : bitrate >= 1200000 ? 720 : 480;
-  const conv = await Conversion.init({
-    input, output,
-    video: async t => {
-      const w = await t.getDisplayWidth(), h = await t.getDisplayHeight();
-      const o = {codec:"avc", bitrate, forceTranscode:true};
-      if (w >= h){ if (h > maxBok) o.height = maxBok; } else { if (w > maxBok) o.width = maxBok; }
-      return o;
-    },
-    audio: {codec:"aac", bitrate:128000}
-  });
-  if (!conv.isValid || !conv.utilizedTracks.some(t => t.isVideoTrack())) throw new Error("nieobsługiwany format filmu");
-  conv.onProgress = p => onP(p);
-  await conv.execute();
-  return new Blob([output.target.buffer], {type:"video/mp4"});
+  const bitrate = Math.max(600000, Math.min(VIDEO_BITRATE, Math.floor(celMb * 8e6 * 0.92 / dlugosc) - 260000));
+  const maxBok = bitrate >= 2200000 ? 1080 : bitrate >= 900000 ? 720 : 480;
+  const video = async t => {
+    const w = await t.getDisplayWidth(), h = await t.getDisplayHeight();
+    const o = {codec:"avc", bitrate, forceTranscode:true};
+    if (w >= h){ if (h > maxBok) o.height = maxBok; } else { if (w > maxBok) o.width = maxBok; }
+    return o;
+  };
+  // dźwięk: najpierw kopiujemy oryginalny bez zmian (działa też na iPhonie),
+  // a jeśli się nie da – kodujemy od nowa do AAC
+  for (const audio of [{}, {codec:"aac", bitrate:128000}]){
+    const output = new Output({format:new Mp4OutputFormat({fastStart:"in-memory"}), target:new BufferTarget()});
+    const conv = await Conversion.init({input, output, video, audio});
+    if (!conv.isValid || !conv.utilizedTracks.some(t => t.isVideoTrack())) throw new Error("nieobsługiwany format filmu");
+    if (maDzwiek && !conv.utilizedTracks.some(t => t.isAudioTrack())){ try{ await conv.cancel(); }catch(e){} continue; }
+    conv.onProgress = p => onP(p);
+    await conv.execute();
+    return new Blob([output.target.buffer], {type:"video/mp4"});
+  }
+  throw new Error("BEZ_DZWIEKU");
 }
 
 function wyslijBlob(blob, onP){
@@ -421,23 +425,42 @@ async function przetworz(f, file, zmniejsz){
   let blokada = null;
   try{ if (navigator.wakeLock) blokada = await navigator.wakeLock.request("screen"); }catch(e){}
   try{
-    let dane = file;
-    if (zmniejsz){
-      f.etap = "zmniejszanie"; f.postep = 0; stanWiersza(f);
-      try{
-        dane = await zmniejszFilm(file, p => { f.postep = Math.min(99, Math.round(p * 100)); stanWiersza(f); });
-      }catch(e){
-        console.warn("Zmniejszanie nie wyszło:", e);
-        if (file.size > MAX_MB * 1048576) throw new Error("ta przeglądarka nie umie zmniejszyć tego filmu – spróbuj w Chrome lub Safari");
-        dane = file;
-        f.plik = bezpiecznaNazwa(file.name);           // wysyłamy oryginał z jego rozszerzeniem
-        const el = document.querySelector(`#w${f.id} .plik`); if (el) el.textContent = f.plik;
+    const postepZ = p => { f.postep = Math.min(99, Math.round(p * 100)); stanWiersza(f); };
+    const postepW = p => { f.postep = Math.round(p * 100); stanWiersza(f); };
+    if (!zmniejsz){
+      f.etap = "wysylanie"; f.postep = 0; stanWiersza(f);
+      f.sha = await wyslijBlob(file, postepW);
+    } else {
+      // najpierw lepsza jakość; jeśli GitHub odrzuci plik, druga próba z mniejszym rozmiarem
+      let ostatniBlad = null;
+      for (const cel of CELE_MB){
+        if (!S.filmy.includes(f)) return;
+        f.etap = "zmniejszanie"; f.postep = 0; stanWiersza(f);
+        let dane;
+        try{
+          dane = await zmniejszFilm(file, postepZ, cel);
+        }catch(e){
+          console.warn("Zmniejszanie nie wyszło:", e);
+          if (e.message === "BEZ_DZWIEKU") throw new Error("ta przeglądarka nie umie zachować dźwięku – dodaj film w Chrome na komputerze");
+          if (file.size > MAX_MB * 1048576) throw new Error("ta przeglądarka nie umie zmniejszyć tego filmu – spróbuj w Chrome na komputerze");
+          dane = file;
+          f.plik = bezpiecznaNazwa(file.name);           // wysyłamy oryginał z jego rozszerzeniem
+          const el = document.querySelector(`#w${f.id} .plik`); if (el) el.textContent = f.plik;
+        }
+        if (dane.size > MAX_MB * 1048576){ ostatniBlad = new Error(`nawet po zmniejszeniu za duży (${Math.round(dane.size / 1048576)} MB) – podziel film na krótsze części`); continue; }
+        if (!S.filmy.includes(f)) return;
+        f.etap = "wysylanie"; f.postep = 0; stanWiersza(f);
+        try{
+          f.sha = await wyslijBlob(dane, postepW);
+          ostatniBlad = null;
+          break;
+        }catch(e){
+          ostatniBlad = e;
+          if (!/\(422|\(413/.test(e.message) || dane === file) break;   // inny błąd – nie ma sensu próbować mniejszego
+        }
       }
-      if (dane.size > MAX_MB * 1048576) throw new Error(`nawet po zmniejszeniu za duży (${Math.round(dane.size / 1048576)} MB) – podziel film na krótsze części`);
+      if (ostatniBlad) throw ostatniBlad;
     }
-    if (!S.filmy.includes(f)) return;
-    f.etap = "wysylanie"; f.postep = 0; stanWiersza(f);
-    f.sha = await wyslijBlob(dane, p => { f.postep = Math.round(p * 100); stanWiersza(f); });
     f.etap = "gotowe";
   }catch(e){
     f.blad = e.message || String(e);
