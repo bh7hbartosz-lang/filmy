@@ -3,39 +3,9 @@
   "podtytul": "Kliknij film, żeby go obejrzeć. Nie zwracaj uwagi an rozdzielczosc bo bedzie lepsza ale ze to jest an github to jest jaka jest.",
   "filmy": [
     {
-      "plik": "IMG_3425.mp4",
-      "nazwa": "IMG 3425",
-      "opis": "scena 1 (poczatek)"
-    },
-    {
-      "plik": "IMG_3429.mp4",
-      "nazwa": "IMG 3429",
-      "opis": "scena 2"
-    },
-    {
-      "plik": "IMG_3431.mp4",
-      "nazwa": "IMG 3431",
-      "opis": "scena 3"
-    },
-    {
-      "plik": "IMG_3435.mp4",
-      "nazwa": "IMG 3435",
-      "opis": "scena 4"
-    },
-    {
-      "plik": "IMG_3441.mp4",
-      "nazwa": "IMG 3441",
-      "opis": "scena 5"
-    },
-    {
-      "plik": "IMG_3446.mp4",
-      "nazwa": "IMG 3446",
-      "opis": "scena 6"
-    },
-    {
-      "plik": "Video_Project_1.mp4",
-      "nazwa": "Video Project 1",
-      "opis": "scena 7 (koniec)"
+      "plik": "Hejt_boli_-_film_v10_4K.mp4",
+      "nazwa": "Hejt boli   film v10 4K",
+      "opis": "Wersja przedostatnia filmu. W chuj słychać przekleństwo KURWA wypowiedziane przed Dominika w wpadakch i teraz Claude to naprawia, aby całkowicie wypikać."
     }
   ]
 }
